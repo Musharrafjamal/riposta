@@ -6,7 +6,9 @@ import {
   type TranscriptEvent,
   type AppDocument,
   type StatsEvent,
+  type QaTurn,
 } from '../../shared/ipc';
+import type { CatalogResult, LlmProvider } from '../../shared/models';
 
 const api = window.api;
 
@@ -15,8 +17,11 @@ export const bridge = {
   saveSettings: (p: Partial<Settings>) => api.invoke(CH.settingsSave, p) as Promise<Settings>,
   addDocuments: (isResume: boolean) => api.invoke(CH.docAdd, isResume) as Promise<AppDocument[]>,
   removeDocument: (id: string) => api.invoke(CH.docRemove, id) as Promise<AppDocument[]>,
-  getModelPricing: () =>
-    api.invoke(CH.modelsPricing) as Promise<Record<string, { input: number; output: number }>>,
+  // NOTE: preload's invoke forwards exactly ONE payload — send an object, not two args.
+  getModelCatalog: (provider: LlmProvider, refresh?: boolean) =>
+    api.invoke(CH.modelsCatalog, { provider, refresh }) as Promise<CatalogResult>,
+  getKeysStatus: () =>
+    api.invoke(CH.keysStatus) as Promise<{ deepgram: boolean; gateway: boolean; openrouter: boolean }>,
   reregisterHotkeys: () => api.invoke(CH.hotkeysReregister) as Promise<{ failed: string[] }>,
   pauseHotkeys: () => api.invoke(CH.hotkeysPause) as Promise<void>,
   setPhase: (phase: 'setup' | 'session') => api.send(CH.sessionSetPhase, phase),
@@ -28,7 +33,8 @@ export const bridge = {
 
   startAudio: () => api.send(CH.audioStart),
   stopAudio: () => api.send(CH.audioStop),
-  answerNow: (text: string) => api.send(CH.answerManual, text),
+  answerNow: (question: string, history: QaTurn[] = []) =>
+    api.send(CH.answerManual, { question, history }),
   cancelAnswer: () => api.send(CH.answerCancel),
 
   onOverlayState: (cb: (s: OverlayState) => void) => api.on(CH.overlayState, (p) => cb(p as OverlayState)),

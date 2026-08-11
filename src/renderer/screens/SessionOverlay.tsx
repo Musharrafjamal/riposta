@@ -1,9 +1,10 @@
-import type { RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import { bridge } from '../lib/bridge';
-import type { OverlayState, Settings as AppSettings, StatsEvent } from '../../shared/ipc';
+import type { OverlayState, Settings as AppSettings, Turn } from '../../shared/ipc';
 import type { HotkeyId } from '../../shared/hotkeys';
 import ActionBar from '../components/ActionBar';
 import StatsBar from '../components/StatsBar';
+import Markdown from '../components/Markdown';
 
 export default function SessionOverlay({
   settings,
@@ -11,9 +12,8 @@ export default function SessionOverlay({
   draft,
   interim,
   typing,
-  answer,
+  turns,
   error,
-  stats,
   answerRef,
   accel,
   onDraftChange,
@@ -29,9 +29,8 @@ export default function SessionOverlay({
   draft: string;
   interim: string;
   typing: boolean;
-  answer: string;
+  turns: Turn[];
   error: string;
-  stats: StatsEvent | null;
   answerRef: RefObject<HTMLDivElement | null>;
   accel: Record<HotkeyId, string>;
   onDraftChange: (v: string) => void;
@@ -43,6 +42,22 @@ export default function SessionOverlay({
   onOpenSettings: () => void;
 }) {
   const iconBtn = 'text-[var(--ink-3)] transition hover:text-[var(--ink)]';
+
+  // Bring a NEW turn to the top of the pane, once, keyed on the turn COUNT only — deliberately not
+  // on the answer text, so the pane never moves while tokens stream in.
+  // The last article carries `last:min-h-full` (below) so there is always a viewport of room under
+  // it; without that, scrollTop clamps to scrollHeight - clientHeight and a ~37px "Thinking…" turn
+  // physically cannot reach the top — it pins to the bottom edge instead, which is the bug.
+  // Direct scrollTop (not scrollIntoView) so exactly ONE container moves: scrollIntoView walks the
+  // whole ancestor chain, including the overflow:hidden shell that has no scrollbar to undo it.
+  const turnCount = turns.length;
+  useEffect(() => {
+    const pane = answerRef.current;
+    const last = pane?.querySelector<HTMLElement>('[data-turn="last"]');
+    if (pane && last) {
+      pane.scrollTop += last.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    }
+  }, [turnCount, answerRef]);
 
   // Header status: editing pauses transcription (amber, not pulsing).
   const status = typing
@@ -127,14 +142,38 @@ export default function SessionOverlay({
       </section>
 
       <section ref={answerRef} className="flex-1 overflow-auto px-3 py-3">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="text-[9px] font-semibold uppercase tracking-wider text-[var(--ink-3)]">Answer</span>
-          {settings?.showStats && stats && <StatsBar s={stats} />}
-        </div>
-        {answer ? (
-          <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">{answer}</div>
-        ) : (
+        {turns.length === 0 ? (
           <p className="text-xs text-[var(--ink-3)]">Edit the question above, then Send to get an answer.</p>
+        ) : (
+          turns.map((t, i) => (
+            <article
+              key={t.id}
+              data-turn={i === turns.length - 1 ? 'last' : undefined}
+              // min-h-full on the LAST turn guarantees a viewport of scrollable room beneath it, so
+              // a brand-new turn can actually be scrolled to the top. Only pads while the answer is
+              // shorter than a screen; it self-cancels once the answer grows past it.
+              className="mb-4 last:mb-0 last:min-h-full"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p
+                  title={t.question}
+                  className="line-clamp-2 min-w-0 flex-1 border-l-2 border-[var(--accent)] pl-2 text-[11px] leading-snug text-[var(--ink-2)]"
+                >
+                  {t.question}
+                </p>
+                {settings?.showStats && t.stats && <StatsBar s={t.stats} />}
+              </div>
+              {t.error ? (
+                <p className="text-xs text-[var(--danger)]">{t.error}</p>
+              ) : t.answer ? (
+                <div className="md min-w-0 break-words text-sm leading-relaxed text-[var(--ink)]">
+                  <Markdown text={t.answer} />
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--ink-3)]">Thinking…</p>
+              )}
+            </article>
+          ))
         )}
       </section>
 

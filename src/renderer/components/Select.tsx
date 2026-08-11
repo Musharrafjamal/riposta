@@ -37,6 +37,9 @@ export default function Select({
   const [pos, setPos] = useState<Pos | null>(null);
   const [active, setActive] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Mirror of `active` so the key handler can read it without re-subscribing.
+  const activeRef = useRef(0);
+  activeRef.current = active;
 
   const flat = useMemo(() => groups.flatMap((g) => g.options), [groups]);
   const current = flat.find((o) => o.value === value);
@@ -47,13 +50,18 @@ export default function Select({
     const r = el.getBoundingClientRect();
     const gap = 4;
     const below = window.innerHeight - r.bottom;
-    const openUp = below < 220 && r.top > below;
+    const above = r.top;
+    // Prefer opening downward; flip up only when down is cramped and up is roomier.
+    const openUp = below < 240 && above > below;
+    const space = openUp ? above : below;
     setPos({
       left: r.left,
       width: r.width,
       top: openUp ? undefined : r.bottom + gap,
       bottom: openUp ? window.innerHeight - r.top + gap : undefined,
-      maxHeight: Math.min(280, (openUp ? r.top : below) - 12),
+      // Floor it: an unclamped value can reach 0 near a viewport edge, which
+      // collapses the popover to nothing (looks identical to "not opening").
+      maxHeight: Math.max(120, Math.min(280, space - 12)),
     });
   };
 
@@ -76,7 +84,7 @@ export default function Select({
         setActive((i) => Math.max(0, i - 1));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const opt = flat[active];
+        const opt = flat[activeRef.current];
         if (opt) {
           onChange(opt.value);
           setOpen(false);
@@ -88,16 +96,27 @@ export default function Select({
       if (triggerRef.current?.contains(t)) return;
       if (!(t instanceof Element) || !t.closest('[data-select-pop]')) setOpen(false);
     };
-    const onScroll = () => setOpen(false);
+    // The popover is position:fixed and placed once, so a scroll that MOVES THE TRIGGER
+    // would strand it. This is a capture listener (capture runs down from window even
+    // though scroll doesn't bubble), so it also sees scrolls we must ignore: the
+    // popover's own list, and the answer pane, which App scrolls on every streaming
+    // token while Settings is mounted beside it. Only close when the scrolled element
+    // actually contains the trigger. (`window` isn't a Node → resize still closes.)
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Node && !e.target.contains(triggerRef.current)) return;
+      setOpen(false);
+    };
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onScroll);
     return () => {
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onScroll);
     };
-  }, [open, flat, active, value, onChange]);
+  }, [open, flat, value, onChange]);
 
   return (
     <>
@@ -120,7 +139,10 @@ export default function Select({
         createPortal(
           <div
             data-select-pop
-            className="animate-pop no-drag fixed z-40 overflow-auto rounded-[10px] bg-[var(--surface)] p-1 shadow-2xl ring-1 ring-[var(--line-2)]"
+            // z-[100] (layer scale in index.css): the portal mounts on document.body and
+            // competes in the ROOT stacking context, so it must outrank every panel —
+            // e.g. the opaque Settings panel at z-[50], which otherwise hides it entirely.
+            className="animate-pop no-drag fixed z-[100] overflow-auto rounded-[10px] bg-[var(--surface)] p-1 shadow-2xl ring-1 ring-[var(--line-2)]"
             style={{ left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.maxHeight }}
           >
             {groups.map((g, gi) => (

@@ -24,6 +24,7 @@ export class DeepgramSession {
     private key: string,
     private language: string,
     private cb: DeepgramCallbacks,
+    private keyterms: string[] = [],
   ) {}
 
   start(): void {
@@ -34,12 +35,14 @@ export class DeepgramSession {
       sample_rate: '16000',
       channels: '1',
       interim_results: 'true',
-      smart_format: 'true',
-      punctuate: 'true',
+      smart_format: 'true', // already enables punctuation — `punctuate` would be redundant
       endpointing: '300',
       utterance_end_ms: '1000',
       vad_events: 'true',
     });
+    // Nova-3 keyterm prompting. MUST be repeated keys (an object literal can't express those),
+    // and `keywords` — the Nova-2 parameter — silently does nothing here.
+    for (const t of this.keyterms) params.append('keyterm', t);
     const url = `wss://api.deepgram.com/v1/listen?${params.toString()}`;
     const ws = new WebSocket(url, { headers: { Authorization: `Token ${this.key}` } });
     this.ws = ws;

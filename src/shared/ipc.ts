@@ -1,5 +1,6 @@
 // Channel names + payload types shared by main, preload, and renderer.
 import type { HotkeyId } from './hotkeys';
+import type { LlmProvider } from './models';
 
 export const CH = {
   // request/response
@@ -10,7 +11,8 @@ export const CH = {
   sessionSetPhase: 'session:setPhase', // renderer -> main: resize for setup/session
   docAdd: 'doc:add', // open a file picker, parse, store
   docRemove: 'doc:remove',
-  modelsPricing: 'models:pricing', // renderer -> main: live per-model $/1M pricing
+  modelsCatalog: 'models:catalog', // renderer -> main: full chat-model catalog + prices (per provider)
+  keysStatus: 'keys:status', // renderer -> main: which provider keys are configured
   answerManual: 'answer:manual', // renderer -> main: (re)answer the last question
   answerCancel: 'answer:cancel', // renderer -> main: cancel the current answer
   // window ops the UI triggers
@@ -57,6 +59,27 @@ export interface TranscriptEvent {
   speech_final?: boolean;
 }
 
+/** One question/answer exchange in the session thread. */
+export interface Turn {
+  id: string;
+  question: string;
+  answer: string;
+  stats: StatsEvent | null;
+  error: string;
+  done: boolean;
+}
+
+/** Prior exchanges sent with a question so follow-ups ("elaborate on that") work. */
+export interface QaTurn {
+  q: string;
+  a: string;
+}
+
+export interface AnswerRequest {
+  question: string;
+  history: QaTurn[];
+}
+
 export interface StatsEvent {
   ttftMs: number; // question end -> first answer token
   totalMs: number; // question end -> answer complete
@@ -77,8 +100,14 @@ export interface Settings {
   opacity: number;
   bounds: { x: number; y: number; width: number; height: number } | null;
   clickThrough: boolean;
+  provider: LlmProvider;
   model: string;
+  /** Manually-added model ids, kept per provider (namespaces differ: xai/ vs x-ai/).
+   *  Always patched as the WHOLE record — the settings store merges shallowly. */
+  customModels: Record<LlmProvider, string[]>;
   language: string;
+  /** Extra words to boost in speech recognition (Deepgram keyterm prompting), comma/newline separated. */
+  keyterms: string;
   micEnabled: boolean;
   showStats: boolean;
   instructions: string;

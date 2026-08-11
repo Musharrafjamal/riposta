@@ -4,7 +4,9 @@ import { getSettings, saveSettings } from './store';
 import { addDocuments, removeDocument } from './documents';
 import { reregisterHotkeys, unregisterHotkeys } from './hotkeys';
 import { setWindowMode } from './window';
-import { getModelPricing } from './pricing';
+import { getModelCatalog, clearCatalogCache } from './pricing';
+import { keysPresent } from './config';
+import type { LlmProvider } from '../shared/models';
 import * as sw from './stealth';
 
 export function registerIpc(win: BrowserWindow): void {
@@ -16,7 +18,11 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(CH.docAdd, (_e, isResume: boolean) => addDocuments(win, isResume));
   ipcMain.handle(CH.docRemove, (_e, id: string) => removeDocument(id));
-  ipcMain.handle(CH.modelsPricing, () => getModelPricing());
+  ipcMain.handle(CH.modelsCatalog, (_e, { provider, refresh }: { provider: LlmProvider; refresh?: boolean }) => {
+    if (refresh) clearCatalogCache(provider);
+    return getModelCatalog(provider);
+  });
+  ipcMain.handle(CH.keysStatus, () => keysPresent());
 
   ipcMain.on(CH.winSetOpacity, (_e, value: number) => sw.setOpacity(win, value));
   ipcMain.on(CH.winToggleClickThrough, () => sw.toggleClickThrough(win));

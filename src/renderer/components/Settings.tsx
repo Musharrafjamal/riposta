@@ -3,7 +3,7 @@ import { bridge } from '../lib/bridge';
 import type { Settings as SettingsType } from '../../shared/ipc';
 import Select, { type SelectGroup } from './Select';
 import ShortcutEditor from './ShortcutEditor';
-import { usePricing, modelGroups } from '../lib/pricing';
+import ModelPicker from './ModelPicker';
 
 const LANGUAGES: [string, string][] = [
   ['en', 'English'],
@@ -28,13 +28,16 @@ export default function Settings({
   settings,
   onChange,
   onClose,
+  onAddCustomModel,
+  onRemoveCustomModel,
 }: {
   settings: SettingsType;
   onChange: (patch: Partial<SettingsType>) => void;
   onClose: () => void;
+  onAddCustomModel: (id: string) => Promise<void>;
+  onRemoveCustomModel: (id: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const modelSelectGroups = modelGroups(usePricing());
 
   async function upload(isResume: boolean) {
     setBusy(true);
@@ -52,6 +55,8 @@ export default function Settings({
   const docs = settings.documents.filter((d) => !d.isResume);
 
   return (
+    // Panel layer = 50. Must stay below the Select portal (z-100) or dropdowns
+    // opened from this panel are painted behind its opaque background.
     <div className="no-drag absolute inset-0 z-[50] flex flex-col bg-[var(--bg)]">
       <header className="drag flex items-center border-b border-[var(--line)] px-3 py-2">
         <span className="text-xs font-semibold text-[var(--ink)]">Settings</span>
@@ -61,10 +66,12 @@ export default function Settings({
       </header>
 
       <div className="flex-1 space-y-4 overflow-auto p-3 text-xs text-[var(--ink-2)]">
-        <div>
-          <label className={label}>Model <span className="mono text-[var(--ink-3)]">· $ in/out per 1M</span></label>
-          <Select value={settings.model} onChange={(v) => onChange({ model: v })} groups={modelSelectGroups} />
-        </div>
+        <ModelPicker
+          settings={settings}
+          onChange={onChange}
+          onAddCustomModel={onAddCustomModel}
+          onRemoveCustomModel={onRemoveCustomModel}
+        />
 
         <div>
           <label className={label}>Resume</label>
@@ -116,6 +123,22 @@ export default function Settings({
             placeholder="e.g. Emphasize system design and my payments experience."
             className="w-full resize-none rounded-[8px] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none ring-1 ring-[var(--line)] transition focus:ring-[var(--accent)] placeholder:text-[var(--ink-3)]"
           />
+        </div>
+
+        <div>
+          <label className={label}>
+            Boost these words <span className="text-[var(--ink-3)]">· helps speech recognition</span>
+          </label>
+          <textarea
+            value={settings.keyterms}
+            onChange={(e) => onChange({ keyterms: e.target.value })}
+            rows={2}
+            placeholder="Kubernetes, GraphQL, Kafka, interviewer's name…"
+            className="w-full resize-none rounded-[8px] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none ring-1 ring-[var(--line)] transition focus:ring-[var(--accent)] placeholder:text-[var(--ink-3)]"
+          />
+          <p className="mt-1 text-[10px] text-[var(--ink-3)]">
+            Technical terms from your role and job description are added automatically.
+          </p>
         </div>
 
         <div className="flex items-end gap-4">

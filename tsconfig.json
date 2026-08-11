@@ -17,5 +17,8 @@
     "isolatedModules": true,
     "useDefineForClassFields": true
   },
-  "include": ["src", "forge.config.ts", "forge.env.d.ts", "vite.*.ts"]
+  "include": ["src", "forge.config.ts", "forge.env.d.ts", "vite.*.ts"],
+  // *.check.ts are standalone asserts run by `node --experimental-strip-types`, which requires
+  // explicit .ts import specifiers that tsc rejects. They aren't part of the app build.
+  "exclude": ["**/*.check.ts"]
 }

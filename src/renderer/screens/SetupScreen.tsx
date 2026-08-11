@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { bridge } from '../lib/bridge';
 import type { Settings as AppSettings } from '../../shared/ipc';
-import { MODELS } from '../../shared/models';
+import { PROVIDER_MODELS } from '../../shared/models';
 import Select from '../components/Select';
 import ShortcutEditor from '../components/ShortcutEditor';
+import ModelPicker from '../components/ModelPicker';
 import { LANGUAGE_GROUPS } from '../components/Settings';
-import { usePricing, modelGroups, fmtPrice } from '../lib/pricing';
+import { usePricing, fmtPrice } from '../lib/pricing';
 
 const inputCls =
   'w-full rounded-[8px] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none ring-1 ring-[var(--line)] transition focus:ring-[var(--accent)] placeholder:text-[var(--ink-3)]';
@@ -15,19 +16,24 @@ export default function SetupScreen({
   settings,
   onChange,
   onStart,
+  onOpenSettings,
+  onAddCustomModel,
+  onRemoveCustomModel,
 }: {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   onStart: () => void;
+  onOpenSettings: () => void;
+  onAddCustomModel: (id: string) => Promise<void>;
+  onRemoveCustomModel: (id: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const pricing = usePricing();
-  const modelSelectGroups = modelGroups(pricing);
+  const pricing = usePricing(settings.provider);
 
   const resume = settings.documents.find((d) => d.isResume);
   const docs = settings.documents.filter((d) => !d.isResume);
-  const modelLabel = MODELS.find((m) => m.id === settings.model)?.label ?? settings.model;
+  const modelLabel = PROVIDER_MODELS[settings.provider].find((m) => m.id === settings.model)?.label ?? settings.model;
   const modelPrice = fmtPrice(pricing[settings.model]);
 
   async function upload(isResume: boolean) {
@@ -55,11 +61,23 @@ export default function SetupScreen({
             </svg>
             <span className="text-[11px] font-semibold tracking-[0.14em] text-[var(--ink)]">RIPOSTA</span>
           </span>
-          <button onClick={() => bridge.quit()} title="Quit" className="no-drag ml-auto text-[var(--ink-3)] hover:text-[var(--danger)]">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-              <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
+          <div className="no-drag ml-auto flex items-center gap-3">
+            <button onClick={onOpenSettings} title="Settings" className="text-[var(--ink-3)] hover:text-[var(--ink)]">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                <path d="M12 15a3 3 0 100-6 3 3 0 000 6z" stroke="currentColor" strokeWidth="1.6" />
+                <path
+                  d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.2.61.76 1.03 1.4 1.05H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                />
+              </svg>
+            </button>
+            <button onClick={() => bridge.quit()} title="Quit" className="text-[var(--ink-3)] hover:text-[var(--danger)]">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
         </div>
         <div className="mt-2.5">
           <div className="text-sm font-semibold text-[var(--ink)]">New interview session</div>
@@ -179,17 +197,15 @@ export default function SetupScreen({
           </button>
           {advanced && (
             <div className="space-y-4 border-t border-[var(--line)] p-3">
-              <div className="flex gap-3">
-                <div className="flex-1">
-                  <label className={labelCls}>
-                    Model <span className="mono normal-case text-[var(--ink-3)]">· $ in/out per 1M</span>
-                  </label>
-                  <Select value={settings.model} onChange={(v) => onChange({ model: v })} groups={modelSelectGroups} />
-                </div>
-                <div className="w-36">
-                  <label className={labelCls}>Language</label>
-                  <Select value={settings.language} onChange={(v) => onChange({ language: v })} groups={LANGUAGE_GROUPS} />
-                </div>
+              <ModelPicker
+                settings={settings}
+                onChange={onChange}
+                onAddCustomModel={onAddCustomModel}
+                onRemoveCustomModel={onRemoveCustomModel}
+              />
+              <div>
+                <label className={labelCls}>Language</label>
+                <Select value={settings.language} onChange={(v) => onChange({ language: v })} groups={LANGUAGE_GROUPS} />
               </div>
               <div>
                 <label className={labelCls}>Extra instructions / system prompt</label>

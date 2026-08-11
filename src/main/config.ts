@@ -7,6 +7,7 @@ import path from 'node:path';
 interface Keys {
   deepgram?: string;
   gateway?: string;
+  openrouter?: string;
 }
 
 function fileKeys(): Keys {
@@ -24,6 +25,19 @@ export function getDeepgramKey(): string | undefined {
 
 export function getGatewayKey(): string | undefined {
   return process.env.AI_GATEWAY_API_KEY || fileKeys().gateway;
+}
+
+export function getOpenRouterKey(): string | undefined {
+  return process.env.OPENROUTER_API_KEY || fileKeys().openrouter;
+}
+
+/** Which keys are configured (booleans only — values never leave main). */
+export function keysPresent(): { deepgram: boolean; gateway: boolean; openrouter: boolean } {
+  return {
+    deepgram: !!getDeepgramKey(),
+    gateway: !!getGatewayKey(),
+    openrouter: !!getOpenRouterKey(),
+  };
 }
 
 export function saveKeys(patch: Keys): void {

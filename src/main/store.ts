@@ -11,8 +11,11 @@ const DEFAULTS: Settings = {
   opacity: 1,
   bounds: null,
   clickThrough: false,
+  provider: 'gateway',
   model: 'openai/gpt-4.1-mini', // free-tier ($5 credit) friendly, non-reasoning, ~1.4s TTFT; premium models need paid credits
+  customModels: { gateway: [], openrouter: [] },
   language: 'en',
+  keyterms: '',
   micEnabled: false, // interviewer audio comes from system loopback, not mic
   showStats: true,
   instructions: '',
@@ -37,6 +40,12 @@ export function getSettings(): Settings {
   } catch {
     loaded = { ...DEFAULTS };
   }
+  // The spread above is shallow, so a settings.json written by an older build can carry a
+  // partial customModels record. Normalize it so every provider key is always an array.
+  loaded.customModels = {
+    gateway: loaded.customModels?.gateway ?? [],
+    openrouter: loaded.customModels?.openrouter ?? [],
+  };
   cache = loaded;
   return loaded;
 }
@@ -44,10 +53,8 @@ export function getSettings(): Settings {
 export function saveSettings(patch: Partial<Settings>): Settings {
   const next = { ...getSettings(), ...patch };
   cache = next;
-  try {
-    fs.writeFileSync(file(), JSON.stringify(next, null, 2), 'utf8');
-  } catch (err) {
-    console.error('[store] failed to write settings', err);
-  }
+  // Rethrow: callers that promise the user persistence (custom model ids) await this and
+  // surface the failure. Fire-and-forget callers attach their own .catch().
+  fs.writeFileSync(file(), JSON.stringify(next, null, 2), 'utf8');
   return next;
 }

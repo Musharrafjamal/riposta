@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bridge } from './lib/bridge';
-import type { OverlayState, Settings as AppSettings, StatsEvent } from '../shared/ipc';
+import type { OverlayState, Settings as AppSettings, Turn } from '../shared/ipc';
 import { effectiveHotkeys } from '../shared/hotkeys';
 import { AudioCapture } from './audio/capture';
 import SetupScreen from './screens/SetupScreen';
@@ -8,6 +8,10 @@ import SessionOverlay from './screens/SessionOverlay';
 import Settings from './components/Settings';
 
 type Phase = 'setup' | 'session';
+
+// Speech separated by less than this keeps appending to the question box (multi-part questions);
+// a longer gap starts a fresh box.
+const SILENCE_RESET_MS = 45_000;
 
 export default function App() {
   const [phase, setPhase] = useState<Phase>('setup');
@@ -20,9 +24,8 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [draft, setDraft] = useState('');
   const [interim, setInterim] = useState('');
-  const [answer, setAnswer] = useState('');
-  const [error, setError] = useState('');
-  const [stats, setStats] = useState<StatsEvent | null>(null);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [error, setError] = useState(''); // session-level banner (audio failures), not per-answer
   const [typing, setTyping] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -34,12 +37,51 @@ export default function App() {
   phaseRef.current = phase;
   const draftRef = useRef('');
   draftRef.current = draft;
+  const turnsRef = useRef<Turn[]>([]);
+  turnsRef.current = turns;
   const typingRef = useRef(false);
+  // Wall-clock of the last final transcript, for the long-silence boundary on the question box.
+  const lastSpeechRef = useRef(0);
+
+  // Every main->renderer answer event patches the LAST turn through this functional updater.
+  // Stable ([] deps) on purpose: putting `turns` in the IPC effect's dep array would tear down
+  // and re-register all eight listeners on every streamed delta and drop chunks mid-answer.
+  const patchLast = useCallback((fn: (t: Turn) => Turn) => {
+    setTurns((ts) => (ts.length ? [...ts.slice(0, -1), fn(ts[ts.length - 1])] : ts));
+  }, []);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
-    bridge.saveSettings(patch);
+    bridge.saveSettings(patch).catch((err) => console.error('[settings] save failed', err));
   }, []);
+
+  // Custom model ids are the one thing the user is promised is saved permanently, so this
+  // path AWAITS the disk write and lets the caller surface a failure. The whole
+  // customModels record is patched because the settings store merges shallowly.
+  const addCustomModel = useCallback(async (id: string) => {
+    const s = settingsRef.current;
+    if (!s) throw new Error('Settings not loaded yet');
+    const existing = s.customModels?.[s.provider] ?? [];
+    if (existing.includes(id)) return;
+    const next: AppSettings['customModels'] = {
+      gateway: s.customModels?.gateway ?? [],
+      openrouter: s.customModels?.openrouter ?? [],
+    };
+    next[s.provider] = [...existing, id];
+    await bridge.saveSettings({ customModels: next });
+    setSettings((prev) => (prev ? { ...prev, customModels: next } : prev));
+  }, []);
+
+  const removeCustomModel = useCallback((id: string) => {
+    const s = settingsRef.current;
+    if (!s) return;
+    const next: AppSettings['customModels'] = {
+      gateway: s.customModels?.gateway ?? [],
+      openrouter: s.customModels?.openrouter ?? [],
+    };
+    next[s.provider] = next[s.provider].filter((m) => m !== id);
+    updateSettings({ customModels: next });
+  }, [updateSettings]);
 
   const stopListening = useCallback(async () => {
     const cap = captureRef.current;
@@ -55,7 +97,8 @@ export default function App() {
     const cap = new AudioCapture();
     captureRef.current = cap;
     try {
-      await cap.start({ mic: settingsRef.current?.micEnabled ?? false, vad: true });
+      // No VAD gate: Deepgram treats silence as context and gating clipped word onsets.
+      await cap.start({ mic: settingsRef.current?.micEnabled ?? false });
     } catch (err) {
       setError(`Audio start failed: ${String(err)}`);
       await stopListening();
@@ -70,17 +113,25 @@ export default function App() {
   const clearSession = useCallback(() => {
     setDraft('');
     setInterim('');
-    setAnswer('');
+    setTurns([]);
     setError('');
-    setStats(null);
   }, []);
 
   // Submit the current box text — the ONLY path that triggers an answer.
   const submitQuestion = useCallback(() => {
     const q = draftRef.current.trim();
     if (!q) return;
-    bridge.answerNow(q);
-    setDraft('');
+    // Capture history BEFORE appending, so the new turn isn't in its own history. `done` matters:
+    // a superseded, half-streamed answer would otherwise poison the context.
+    const history = turnsRef.current
+      .filter((t) => t.done && !t.error && t.answer.trim())
+      .map((t) => ({ q: t.question, a: t.answer }));
+    bridge.answerNow(q, history);
+    setTurns((ts) => [
+      ...ts,
+      { id: crypto.randomUUID(), question: q, answer: '', stats: null, error: '', done: false },
+    ]);
+    setDraft(''); // empty the box so the next transcript lands cleanly
     setInterim('');
   }, []);
 
@@ -113,21 +164,32 @@ export default function App() {
     const offTx = bridge.onTranscript((t) => {
       if (typingRef.current) return; // paused while the box is focused
       if (t.isFinal) {
-        if (t.text.trim()) setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, '')} ${t.text}` : t.text));
+        if (t.text.trim()) {
+          const now = Date.now();
+          // Keep appending across pauses so a multi-part question survives intact
+          // ("tell me what state is …[pause]… and the difference from hooks"). But a long gap
+          // means the earlier text wasn't part of this question — start fresh so the box can't
+          // accumulate minutes of unrelated audio now that we stream continuously.
+          const stale = now - lastSpeechRef.current > SILENCE_RESET_MS;
+          lastSpeechRef.current = now;
+          setDraft((d) => (d.trim() && !stale ? `${d.replace(/\s+$/, '')} ${t.text}` : t.text));
+        }
         setInterim('');
       } else {
         setInterim(t.text);
       }
     });
     const offReset = bridge.onAnswerReset(() => {
-      setAnswer('');
-      setError('');
-      setStats(null);
+      patchLast((t) => ({ ...t, answer: '', error: '', stats: null, done: false }));
     });
-    const offDelta = bridge.onAnswerDelta((chunk) => setAnswer((a) => a + chunk));
-    const offDone = bridge.onAnswerDone(() => {});
-    const offErr = bridge.onAnswerError((msg) => setError(msg));
-    const offStats = bridge.onStats(setStats);
+    const offDelta = bridge.onAnswerDelta((chunk) =>
+      patchLast((t) => ({ ...t, answer: t.answer + chunk })),
+    );
+    const offDone = bridge.onAnswerDone(() => patchLast((t) => ({ ...t, done: true })));
+    const offErr = bridge.onAnswerError((msg) =>
+      patchLast((t) => ({ ...t, error: msg, done: true })),
+    );
+    const offStats = bridge.onStats((s) => patchLast((t) => ({ ...t, stats: s })));
     const offAction = bridge.onAction((a) => {
       switch (a) {
         case 'toggle-listening':
@@ -161,13 +223,8 @@ export default function App() {
       offStats();
       offAction();
     };
-  }, [toggleListening, stopListening, clearSession, submitQuestion]);
-
-  // Auto-scroll the answer pane as tokens stream in.
-  useEffect(() => {
-    const el = answerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [answer]);
+    // `patchLast` is stable, so `turns` never needs to be a dependency here.
+  }, [toggleListening, stopListening, clearSession, submitQuestion, patchLast]);
 
   const accel = effectiveHotkeys(settings?.hotkeys);
 
@@ -175,7 +232,16 @@ export default function App() {
     <div className="h-full w-full p-2">
       <div className="relative flex h-full flex-col overflow-hidden rounded-[14px] bg-[var(--bg)] text-[var(--ink)] shadow-2xl ring-1 ring-[var(--line)]">
         {phase === 'setup' ? (
-          settings && <SetupScreen settings={settings} onChange={updateSettings} onStart={startSession} />
+          settings && (
+            <SetupScreen
+              settings={settings}
+              onChange={updateSettings}
+              onStart={startSession}
+              onOpenSettings={() => setShowSettings(true)}
+              onAddCustomModel={addCustomModel}
+              onRemoveCustomModel={removeCustomModel}
+            />
+          )
         ) : (
           <SessionOverlay
             settings={settings}
@@ -183,9 +249,8 @@ export default function App() {
             draft={draft}
             interim={interim}
             typing={typing}
-            answer={answer}
+            turns={turns}
             error={error}
-            stats={stats}
             answerRef={answerRef}
             accel={accel}
             onDraftChange={setDraft}
@@ -199,7 +264,13 @@ export default function App() {
         )}
 
         {showSettings && settings && (
-          <Settings settings={settings} onChange={updateSettings} onClose={() => setShowSettings(false)} />
+          <Settings
+            settings={settings}
+            onChange={updateSettings}
+            onClose={() => setShowSettings(false)}
+            onAddCustomModel={addCustomModel}
+            onRemoveCustomModel={removeCustomModel}
+          />
         )}
       </div>
     </div>

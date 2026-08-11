@@ -20,6 +20,17 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* ── Layer scale (z-index) ────────────────────────────────────────────────
+   content ............ auto   base screens (SetupScreen / SessionOverlay)
+   panel .............. 50     full-surface overlays, e.g. Settings
+   toast .............. 70     reserved
+   portal popover ..... 100    Select dropdown — ALWAYS highest.
+   The Select popover is portaled to document.body, so it competes in the ROOT
+   stacking context. It is opened from on top of panels, so it must outrank
+   them; anything below a panel's z-index gets hidden behind an opaque panel.
+   Keep panel z-indexes < 100.
+   ──────────────────────────────────────────────────────────────────────── */
+
 html,
 body,
 #root {
@@ -33,6 +44,66 @@ body,
 
 .mono {
   font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', Consolas, monospace;
+}
+
+/* Streamed markdown answers — see components/Markdown.tsx, which renders blocks as DIRECT
+   children so the `> * + *` spacing rule applies. Headings stay near body size on purpose:
+   a 24px "##" would eat a quarter of a 460px overlay. */
+.md > * + * {
+  margin-top: 0.5rem;
+}
+.md p {
+  white-space: pre-wrap;
+}
+.md strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.md em {
+  color: var(--ink-2);
+  font-style: italic;
+}
+.md h3 {
+  margin-top: 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.md ul,
+.md ol {
+  padding-left: 1.15rem;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li + li {
+  margin-top: 0.25rem;
+}
+.md li::marker {
+  color: var(--ink-3);
+}
+.md code {
+  font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', Consolas, monospace;
+  font-size: 0.82em;
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.md pre {
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 0.5rem 0.625rem;
+}
+.md pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
 }
 
 /* Motion — pop for popovers, pulse for the live dot */
